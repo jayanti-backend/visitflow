@@ -1,0 +1,45 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: visitflow
+          POSTGRES_PASSWORD: visitflow
+          POSTGRES_DB: visitflow
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U visitflow" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    env:
+      DATABASE_URL: postgres://visitflow:visitflow@localhost:5432/visitflow
+      REDIS_URL: redis://localhost:6379
+      APP_BASE_URL: http://localhost:5173
+      SESSION_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      DEV_LOGIN_ENABLED: 'true'
+      SEED_DEV_USERS: 'true'
+      LOG_LEVEL: warn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm db:migrate && pnpm db:seed
+      - name: API smoke test (end-to-end scenario)
+        run: |
+          node apps/api/dist/main.js & node apps/api/dist/main.worker.js &
+          sleep 8
+          node apps/api/scripts/smoke.mjs

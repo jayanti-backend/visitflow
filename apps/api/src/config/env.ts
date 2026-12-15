@@ -28,6 +28,23 @@ const EnvSchema = z
     OIDC_ALLOWED_EMAIL_DOMAIN: z.string().optional().default(''),
 
     DEV_LOGIN_ENABLED: bool,
+
+    /** Built SPA to serve from the API (production). Empty = API only (dev uses the Vite server). */
+    WEB_DIST_DIR: z.string().default(''),
+
+    STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+    MEDIA_DIR: z.string().default('./.data/media'),
+    S3_BUCKET: z.string().default(''),
+    S3_REGION: z.string().default('ap-south-1'),
+    S3_ENDPOINT: z.string().optional(),
+
+    /** smtp(s)://user:pass@host:port — empty = log emails to stdout (dev). */
+    SMTP_URL: z.string().default(''),
+    EMAIL_FROM: z.string().default('VisitFlow <no-reply@localhost>'),
+    /** log = print SMS to stdout (dev); webhook = POST to an SMS gateway (DLT-registered templates). */
+    SMS_DRIVER: z.enum(['log', 'webhook']).default('log'),
+    SMS_WEBHOOK_URL: z.string().default(''),
+    SMS_WEBHOOK_TOKEN: z.string().default(''),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production') {
@@ -35,6 +52,9 @@ const EnvSchema = z
       if (env.SESSION_STORE !== 'redis') ctx.addIssue({ code: 'custom', path: ['SESSION_STORE'], message: 'Production requires the redis session store' });
       if (!env.OIDC_ISSUER_URL || !env.OIDC_CLIENT_ID || !env.OIDC_CLIENT_SECRET)
         ctx.addIssue({ code: 'custom', path: ['OIDC_ISSUER_URL'], message: 'OIDC must be configured in production' });
+      if (env.STORAGE_DRIVER !== 's3' || !env.S3_BUCKET)
+        ctx.addIssue({ code: 'custom', path: ['STORAGE_DRIVER'], message: 'Production requires S3 storage (STORAGE_DRIVER=s3, S3_BUCKET)' });
+      if (!env.SMTP_URL) ctx.addIssue({ code: 'custom', path: ['SMTP_URL'], message: 'Production requires SMTP_URL' });
       if (!env.APP_BASE_URL.startsWith('https://'))
         ctx.addIssue({ code: 'custom', path: ['APP_BASE_URL'], message: 'APP_BASE_URL must be https in production (camera access needs a secure context)' });
     }

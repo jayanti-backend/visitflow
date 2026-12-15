@@ -1,10 +1,12 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { ConsoleLogger, type INestApplication, RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { RedisStore } from 'connect-redis';
-import type { NextFunction, Request, Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import session from 'express-session';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
@@ -12,6 +14,7 @@ import { AppModule } from './app.module.js';
 import { requestContext } from './common/request-context.js';
 import { ENV, type Env } from './config/env.js';
 import { REDIS, type RedisClient } from './infra/infra.module.js';
+import { attachRealtime } from './realtime/realtime.gateway.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -25,7 +28,8 @@ export function csrfGuard(appOrigin: string) {
     if (SAFE_METHODS.has(req.method)) return next();
     const origin = req.get('origin') ?? (req.get('referer') ? new URL(req.get('referer')!).origin : null);
     const hasBody = Number(req.get('content-length') ?? 0) > 0 || req.get('transfer-encoding');
-    const jsonOk = !hasBody || req.is('application/json');
+    // JSON, or raw images for the photo upload. Cross-site HTML forms can send neither.
+    const jsonOk = !hasBody || req.is('application/json') || req.is('image/*');
     if (origin !== appOrigin || !jsonOk) {
       res.status(403).json({ error: { code: 'CSRF_REJECTED', message: 'Cross-site request rejected' } });
       return;
@@ -72,7 +76,7 @@ export async function createApp(opts: { logger?: boolean } = {}): Promise<INestA
           defaultSrc: ["'self'"],
           imgSrc: ["'self'", 'data:', 'blob:'],
           mediaSrc: ["'self'", 'blob:'],
-          connectSrc: ["'self'"],
+          connectSrc: ["'self'", 'ws:', 'wss:'],
           frameAncestors: ["'none'"],
         },
       },
@@ -86,9 +90,9 @@ export async function createApp(opts: { logger?: boolean } = {}): Promise<INestA
   });
 
   app.useBodyParser('json', { limit: '256kb' });
+  app.use('/api/v1/media/photos', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' }));
 
-  app.use(
-    session({
+  const sessionMiddleware = session({
       name: 'vf.sid',
       secret: env.SESSION_SECRET,
       store: redis ? new RedisStore({ client: redis, prefix: 'vf:sess:' }) : undefined,
@@ -102,10 +106,23 @@ export async function createApp(opts: { logger?: boolean } = {}): Promise<INestA
         maxAge: env.SESSION_IDLE_TIMEOUT_MIN * 60_000,
         path: '/',
       },
-    }),
-  );
+    });
+  app.use(sessionMiddleware);
 
   app.use(csrfGuard(appOrigin));
+
+  // Production: the API also serves the built SPA (single origin: simple cookies, CSP and TLS).
+  const webDist = env.WEB_DIST_DIR ? path.resolve(env.WEB_DIST_DIR) : null;
+  if (webDist && existsSync(path.join(webDist, 'index.html'))) {
+    app.use(express.static(webDist, { index: false, maxAge: '1h', setHeaders: (res, file) => {
+      if (file.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } }));
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path === '/healthz' || req.path === '/readyz') return next();
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(webDist, 'index.html'));
+    });
+  }
 
   app.setGlobalPrefix('api/v1', {
     exclude: [
@@ -114,5 +131,7 @@ export async function createApp(opts: { logger?: boolean } = {}): Promise<INestA
     ],
   });
   app.enableShutdownHooks();
+  await app.init();
+  await attachRealtime(app, env, sessionMiddleware);
   return app;
 }

@@ -3,3 +3,7 @@ export * from './iam.js';
 export * from './settings.js';
 export * from './audit.js';
 export * from './org.js';
+export * from './candidates.js';
+export * from './interviews.js';
+export * from './visits.js';
+export * from './ops.js';
