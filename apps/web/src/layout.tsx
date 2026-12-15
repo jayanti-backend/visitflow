@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useRouterState } from '@tanstack/react-router';
+import { Link, useRouterState } from '@tanstack/react-router';
 import type { Me } from '@visitflow/contracts';
 import type { Permission } from '@visitflow/domain';
 import clsx from 'clsx';
@@ -11,7 +11,7 @@ import { Loading, Select } from './ui';
 export function RequireAuth({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), retry: false, refetchInterval: false });
-  const path = useRouterState({ select: (s) => s.location.href });
+  const unauthenticated = me.error instanceof ApiRequestError && me.error.status === 401;
 
   useEffect(() => {
     const h = () => void qc.invalidateQueries({ queryKey: ['me'] });
@@ -19,8 +19,14 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('vf:unauthenticated', h);
   }, [qc]);
 
-  if (me.isLoading) return <Loading />;
-  if (me.error instanceof ApiRequestError && me.error.status === 401) return <Navigate to="/login" search={{ returnTo: path } as never} replace />;
+  // Full-page redirect (once) to the login page; keeps the current path to come back after sign-in.
+  useEffect(() => {
+    if (!unauthenticated) return;
+    const back = window.location.pathname + window.location.search;
+    window.location.replace(`/login?returnTo=${encodeURIComponent(back)}`);
+  }, [unauthenticated]);
+
+  if (me.isLoading || unauthenticated) return <Loading />;
   if (!me.data) return <div className="p-10 text-center text-red-600">Could not reach the server. Retrying…</div>;
   return <AppProvider me={me.data}>{children}</AppProvider>;
 }

@@ -1,4 +1,5 @@
-import { Navigate, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { Outlet, createRootRoute, createRoute, createRouter, useNavigate } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import { Layout, RequireAuth } from './layout';
 import { homeFor, useApp } from './lib/app';
 import { AdminDashboardPage, AuditPage, OrgPage, RolesPage, SettingsPage, UsersPage } from './pages/admin';
@@ -27,7 +28,12 @@ const app = createRoute({
 
 function Home() {
   const { me } = useApp();
-  return <Navigate to={homeFor(me) as "/"} replace />;
+  const navigate = useNavigate();
+  const target = homeFor(me);
+  useEffect(() => {
+    void navigate({ to: target as '/', replace: true });
+  }, [navigate, target]);
+  return null;
 }
 
 const r = (path: string, component: () => React.ReactNode) => createRoute({ getParentRoute: () => app, path, component });
